@@ -1,0 +1,14 @@
+[
+  {
+    "description": "override: webhooks skip rate limiting, browser integrity check, security level and the rules below",
+    "expression": "(http.request.method eq \"POST\" and starts_with(http.request.uri.path, \"/webhooks/\"))",
+    "action": "skip",
+    "action_parameters": {
+      "ruleset": "current",
+      "phases": ["http_ratelimit"],
+      "products": ["bic", "securityLevel"]
+    },
+    "logging": { "enabled": true },
+    "enabled": true
+  }
+]
