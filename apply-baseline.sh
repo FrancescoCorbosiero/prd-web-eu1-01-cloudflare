@@ -46,7 +46,7 @@ RULES_TAIL=$(jq -cn '
     {
       description: "baseline: sensitive paths",
       expression: (any_of("http.request.uri.path"; "contains"; ["/.env", "/.git", "/.svn", "/.aws", "/.ht", "/vendor/phpunit/"])
-                   + " or " + any_of("http.request.uri.path"; "eq"; ["/xmlrpc.php", "/wp-config.php", "/phpinfo.php"])),
+                   + " or " + any_of("http.request.uri.path"; "eq"; ["/wp-config.php", "/phpinfo.php"])),
       action: "block",
       enabled: true
     },
@@ -91,14 +91,31 @@ custom_rules() {
   printf '%s\n' "$rules"
 }
 
+# The settings one zone gets: WANT_SETTINGS, changed by overrides/<zone>.settings.json
+# if it exists. A setting set to null there is left as it is on that zone.
+zone_settings() {
+  local zname=$1 file="overrides/$1.settings.json"
+  if [ ! -f "$file" ]; then printf '%s\n' "$WANT_SETTINGS"; return 0; fi
+  if ! jq -e --argjson want "$WANT_SETTINGS" '
+      type == "object"
+      and all(to_entries[]; (.key | IN($want | keys[])) and (.value == null or (.value | type) == "string"))' \
+      "$file" >/dev/null 2>&1; then
+    echo "  ERROR $file must be a JSON object with some of: $(jq -r 'keys | join(", ")' <<<"$WANT_SETTINGS"), each a string or null. Zone skipped." >&2
+    return 1
+  fi
+  jq -c --argjson want "$WANT_SETTINGS" '$want + .' "$file"
+}
+
 do_settings() {
-  local zid=$1 cur rows items
+  local zid=$1 zname=$2 want cur rows items
+  want=$(zone_settings "$zname")
+  if [ -f "overrides/$zname.settings.json" ]; then echo "  settings overrides: overrides/$zname.settings.json"; fi
   cur=$(api GET "/zones/$zid/settings")
-  rows=$(jq -c --argjson want "$WANT_SETTINGS" '
+  rows=$(jq -c --argjson want "$want" '
     (.result | map({key: .id, value: .value}) | from_entries) as $have
     | [$want | to_entries[] | {id: .key, want: .value, have: ($have[.key] // "?")}]' <<<"$cur")
-  jq -r '.[] | "  \(.id): " + (if .have == .want then "\(.have) ok" else "\(.have) -> \(.want)" end)' <<<"$rows"
-  items=$(jq -c '[.[] | select(.have != .want) | {id, value: .want}]' <<<"$rows")
+  jq -r '.[] | "  \(.id): " + (if .want == null then "\(.have) kept (override)" elif .have == .want then "\(.have) ok" else "\(.have) -> \(.want)" end)' <<<"$rows"
+  items=$(jq -c '[.[] | select(.want != null and .have != .want) | {id, value: .want}]' <<<"$rows")
   if [ "$items" != "[]" ] && [ "$apply" = 1 ]; then
     api PATCH "/zones/$zid/settings" "$(jq -cn --argjson i "$items" '{items: $i}')" >/dev/null
     echo "  settings changed"
@@ -168,7 +185,7 @@ do_zone() {
   fi
   rules=$(custom_rules "$zname")
   if [ -f "overrides/$zname.json" ]; then echo "  overrides: overrides/$zname.json"; fi
-  do_settings "$zid"
+  do_settings "$zid" "$zname"
   do_bots "$zid"
   put_entrypoint "$zid" "$zname" http_request_firewall_custom "$rules"
   put_entrypoint "$zid" "$zname" http_ratelimit "$RULES_RATELIMIT"

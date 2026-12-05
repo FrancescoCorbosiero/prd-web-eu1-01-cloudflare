@@ -32,7 +32,7 @@ with a final action wins:
 | 1 | Verified bot (`cf.client.bot`: Google, Bing, Meta, AI crawlers...) | skip the rules below, rate limiting, Browser Integrity Check and Security Level; logged |
 | | the zone's own rules from `overrides/<zone>.json`, if any | |
 | 2 | Says Googlebot, Bingbot or Applebot, but isn't a verified bot | block |
-| 3 | Paths with `/.env`, `/.git`, `/.svn`, `/.aws`, `/.ht`, `/vendor/phpunit/`, or exactly `/xmlrpc.php`, `/wp-config.php`, `/phpinfo.php` | block |
+| 3 | Paths with `/.env`, `/.git`, `/.svn`, `/.aws`, `/.ht`, `/vendor/phpunit/`, or exactly `/wp-config.php`, `/phpinfo.php` | block |
 | 4 | `/wp-login.php` | managed challenge (most people see nothing, or a tick box) |
 
 Rate limiting (Security > WAF > Rate limiting rules): more than 5 requests in
@@ -57,6 +57,7 @@ these. Rules added by hand in the dashboard go away; it saves them first in
 | `lib.sh` | the API calls and the list of zones, used by both |
 | `overrides/<zone>.json` | one zone's own rule, e.g. `overrides/example.com.json`. In git |
 | `overrides/EXAMPLE.json` | a model to copy: a webhook that must never be challenged |
+| `overrides/<zone>.settings.json` | one zone's own settings, e.g. `{"ssl": null}` to keep its SSL mode. In git |
 | `backups/` | the rules there were before each `--apply`. **Not in git** |
 | `aop/` | the AOP CA and client certificate, with their keys. **Not in git** |
 
@@ -132,9 +133,26 @@ requests at once. Point it at the site's real webhook path (e.g. Stripe on
 WooCommerce: `/?wc-api=wc_stripe`, so `http.request.uri.query contains
 "wc-api=wc_stripe"`).
 
-Other common ones: Jetpack needs `/xmlrpc.php` (a `skip` with
-`ip.src in {...}` of its addresses), a monitoring service that sees the
-sign-in page as down.
+Another common one: a monitoring service that sees the sign-in page as down.
+
+`/xmlrpc.php` is **not** blocked by the baseline: WooPayments and Jetpack
+talk to WordPress.com through the Jetpack connection, and blocking it could
+break payments. CrowdSec still bans whoever brute-forces it. Block it on a
+zone (an override rule) only after Caddy's access log shows that nothing
+legitimate calls it there.
+
+## A zone's own settings
+
+`overrides/<zone>.settings.json` changes the settings above for one zone. A
+setting set to `null` is left as it is on that zone. For example, a zone
+whose origin has no publicly valid certificate (Caddy's `tls internal`)
+keeps its current SSL mode, since Full (strict) would take it down:
+
+```json
+{"ssl": null}
+```
+
+The dry run shows it as `kept (override)`.
 
 One rule per zone fits Free. Then:
 
